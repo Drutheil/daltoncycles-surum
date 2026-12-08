@@ -1,5 +1,5 @@
 {
-  "surum": "1.9",
-  "kod": 10,
-  "notlar": "Yönetici şifreli girişi, yetkili davet, odadan çıkarılan kişi geri girmez."
+  "surum": "2.0",
+  "kod": 11,
+  "notlar": "Yönetici girişi sadece kullanıcı adı ve şifre ile. Odayı sıfırla düğmesi."
 }
