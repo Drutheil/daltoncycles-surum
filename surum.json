@@ -1,5 +1,5 @@
 {
-  "surum": "2.6",
-  "kod": 17,
-  "notlar": "Harita ve rota: lider Yandex/Google yol tarifi linkini yükler, herkes rotayı ve birbirini haritada görür. Ayarlar'da 'Yolcuyum' işaretlenirse konum paylaşılmaz."
+  "surum": "2.7",
+  "kod": 18,
+  "notlar": "Android Auto'da 'Daltoncycles Harita' olarak harita ekranı (deneme)."
 }
