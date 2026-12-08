@@ -1,5 +1,5 @@
 {
-  "surum": "2.0",
-  "kod": 11,
-  "notlar": "Yönetici girişi sadece kullanıcı adı ve şifre ile. Odayı sıfırla düğmesi."
+  "surum": "2.1",
+  "kod": 12,
+  "notlar": "Doğru eczane sunucu adresi."
 }
