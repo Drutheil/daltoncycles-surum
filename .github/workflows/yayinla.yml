@@ -1,0 +1,21 @@
+name: Yayinla
+on:
+  push:
+    paths: [surum.json]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  yayinla:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Surumu yayinla
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          S=$(jq -r .surum surum.json)
+          K=$(jq -r .kod surum.json)
+          N=$(jq -r .notlar surum.json)
+          printf '%s\n\nkod=%s\n' "$N" "$K" > notlar.txt
+          gh release delete "v$S" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "v$S" daltoncycles.apk --title "Daltoncycles $S" --notes-file notlar.txt --latest
