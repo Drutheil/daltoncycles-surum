@@ -1,5 +1,5 @@
 {
-  "surum": "2.8",
-  "kod": 19,
-  "notlar": "Android Auto müzik ekranında harita resmi; üst düğmeler taşmıyor."
+  "surum": "2.9",
+  "kod": 20,
+  "notlar": "Kaza uyarısı: sert darbe ve ardından durma olursa 30 sn geri sayım, iptal edilmezse gruba konumla haber ve acil kişiye SMS."
 }
