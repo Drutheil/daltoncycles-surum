@@ -1,5 +1,5 @@
 {
-  "surum": "2.3",
-  "kod": 14,
-  "notlar": "Kendi ses dosyalarını olaylara atayabilirsin. Sunucu taşınırsa telefonlar yeni adresi kendiliğinden öğrenir."
+  "surum": "2.4",
+  "kod": 15,
+  "notlar": "Güçlü gürültü filtresi ve Konuşunca ilet (Ayarlar → Gürültü)."
 }
