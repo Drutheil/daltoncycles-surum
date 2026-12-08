@@ -1,5 +1,5 @@
 {
-  "surum": "2.4",
-  "kod": 15,
-  "notlar": "Güçlü gürültü filtresi ve Konuşunca ilet (Ayarlar → Gürültü)."
+  "surum": "2.5",
+  "kod": 16,
+  "notlar": "Android Auto'da medya uygulaması olarak görünür: oynat/duraklat mikrofonu açıp kapatır."
 }
