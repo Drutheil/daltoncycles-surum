@@ -1,5 +1,5 @@
 {
-  "surum": "2.5",
-  "kod": 16,
-  "notlar": "Android Auto'da medya uygulaması olarak görünür: oynat/duraklat mikrofonu açıp kapatır."
+  "surum": "2.6",
+  "kod": 17,
+  "notlar": "Harita ve rota: lider Yandex/Google yol tarifi linkini yükler, herkes rotayı ve birbirini haritada görür. Ayarlar'da 'Yolcuyum' işaretlenirse konum paylaşılmaz."
 }
