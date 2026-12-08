@@ -1,5 +1,5 @@
 {
-  "surum": "1.8",
-  "kod": 9,
-  "notlar": "Yörünge arayüzü, sunucu açık/kapalı göstergesi, daha küçük kurulum dosyası."
+  "surum": "1.9",
+  "kod": 10,
+  "notlar": "Yönetici şifreli girişi, yetkili davet, odadan çıkarılan kişi geri girmez."
 }
