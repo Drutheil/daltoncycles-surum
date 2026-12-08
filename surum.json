@@ -1,5 +1,5 @@
 {
-  "surum": "2.10",
-  "kod": 21,
-  "notlar": "Android Auto'daki harita resmi saniyede bir yenilenir (hareket varsa)."
+  "surum": "2.11",
+  "kod": 22,
+  "notlar": "Hızlı mesajlar, geride kalan uyarısı, kalıcı yasak, daha az ses gecikmesi."
 }
