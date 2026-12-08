@@ -1,5 +1,5 @@
 {
-  "surum": "2.1",
-  "kod": 12,
-  "notlar": "Doğru eczane sunucu adresi."
+  "surum": "2.2",
+  "kod": 13,
+  "notlar": "Bağlanınca sesli bilgi, bildirimde logo, davet 3 mesaj olarak gönderiliyor."
 }
