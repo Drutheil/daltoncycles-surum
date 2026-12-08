@@ -10,4 +10,9 @@ Daltoncycles grup interkom uygulamasının kurulum dosyası.
 
 Yeni sürüm çıkınca uygulama kendisi haber verir.
 
+## Sunucu adresi
+
+Telefonlar sunucunun adresini `sunucu.json` dosyasından öğrenir. Sunucu başka yere taşınırsa
+bu dosyadaki adresi değiştirmek yeter; davetleri yeniden göndermek gerekmez.
+
 Developed by Mustafa Emre KARTAL
