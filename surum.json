@@ -1,1 +1,1 @@
-{"surum": "2.14", "kod": 25, "notlar": "Sesli asistan Dalton (yönetici test için çağırır): Dalton diye başlayıp sor, kaskından cevap versin."}
+{"surum": "2.15", "kod": 26, "notlar": "Asistan için Groq anahtarı artık uygulamadan girilir (Ayarlar > Yönetici)."}
