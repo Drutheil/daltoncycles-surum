@@ -5,10 +5,12 @@
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "root olarak calistir"; exit 1; }
 DIZIN=/opt/daltoncycles-aile
-AYAR=${AYAR:-/etc/livekit/ayar.yaml}
-[ -f "$AYAR" ] || AYAR=$(ls /etc/livekit/*.yaml 2>/dev/null | head -1 || true)
-[ -n "$AYAR" ] && [ -f "$AYAR" ] || { echo "LiveKit ayar dosyasi bulunamadi (/etc/livekit/*.yaml)"; exit 1; }
-
+# Ses sunucusunun gercekten kullandigi ayar dosyasi + /etc/livekit altindaki tum yaml'lar
+ADAY=$( ((systemctl show -p ExecStart livekit 2>/dev/null | grep -oE -- "--config[= ][^ ;]+" | sed -E "s/--config[= ]//") || true; ls /etc/livekit/*.yaml /etc/livekit.yaml 2>/dev/null; true) | sort -u)
+[ -n "${AYAR:-}" ] && ADAY="$AYAR"
+ADAY=$(for f in $ADAY; do [ -f "$f" ] && grep -q '^keys:' "$f" && echo "$f"; done)
+[ -n "$ADAY" ] || { echo "LiveKit anahtari bulunamadi (keys: iceren ayar dosyasi yok)"; exit 1; }
+echo "Anahtar dosyalari: $ADAY"
 command -v python3 >/dev/null || { apt-get update -qq && apt-get install -y -qq python3 >/dev/null; }
 mkdir -p "$DIZIN"
 if [ -n "${AILE_PY:-}" ]; then cp "$AILE_PY" "$DIZIN/aile.py"; else
@@ -16,13 +18,19 @@ if [ -n "${AILE_PY:-}" ]; then cp "$AILE_PY" "$DIZIN/aile.py"; else
 fi
 python3 -c "import ast,sys; ast.parse(open('$DIZIN/aile.py').read())"
 
+# Anahtarin bir kopyasi sadece bu servisin kullanicisina acik
+id dcaile >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin dcaile
+mkdir -p /etc/daltoncycles-aile
+rm -f /etc/daltoncycles-aile/*.yaml
+ARG=""; n=0
+for f in $ADAY; do n=$((n+1)); install -m 600 -o dcaile -g dcaile "$f" /etc/daltoncycles-aile/anahtar$n.yaml; ARG="$ARG --ayar /etc/daltoncycles-aile/anahtar$n.yaml"; done
 cat > /etc/systemd/system/daltoncycles-aile.service <<EOF
 [Unit]
 Description=Daltoncycles aile takip sayfasi
 After=network-online.target
 
 [Service]
-ExecStart=/usr/bin/python3 $DIZIN/aile.py --port 8090 --ayar /etc/daltoncycles-aile/anahtar.yaml
+ExecStart=/usr/bin/python3 $DIZIN/aile.py --port 8090$ARG
 Restart=always
 RestartSec=3
 User=dcaile
@@ -33,10 +41,6 @@ ProtectHome=yes
 [Install]
 WantedBy=multi-user.target
 EOF
-# Anahtarin bir kopyasi sadece bu servisin kullanicisina acik
-id dcaile >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin dcaile
-mkdir -p /etc/daltoncycles-aile
-install -m 600 -o dcaile -g dcaile "$AYAR" /etc/daltoncycles-aile/anahtar.yaml
 systemctl daemon-reload
 systemctl enable -q daltoncycles-aile
 systemctl restart daltoncycles-aile

@@ -36,16 +36,21 @@ def jeton_dogrula(jeton):
     try:
         bas, govde, imza = jeton.split(".")
         g = json.loads(b64coz(govde))
-        gizli = anahtarlar.get(g.get("iss", ""))
-        if not gizli:
-            return None
-        beklenen = hmac.new(gizli.encode(), f"{bas}.{govde}".encode(), hashlib.sha256).digest()
-        if not hmac.compare_digest(beklenen, b64coz(imza)):
-            return None
-        if g.get("exp", 0) < time.time():
-            return None
-        return g
-    except Exception:
+        iss = g.get("iss", "")
+        # Once jetondaki anahtar adi, sonra (ad tutmasa da) bilinen tum gizliler denenir
+        adaylar = ([anahtarlar[iss]] if iss in anahtarlar else []) + [v for k, v in anahtarlar.items() if k != iss]
+        imza_b = b64coz(imza)
+        for gizli in adaylar:
+            beklenen = hmac.new(gizli.encode(), f"{bas}.{govde}".encode(), hashlib.sha256).digest()
+            if hmac.compare_digest(beklenen, imza_b):
+                if g.get("exp", 0) < time.time():
+                    print("jeton suresi dolmus", flush=True)
+                    return None
+                return g
+        print(f"jeton reddedildi: anahtar={iss!r} bilinen={list(anahtarlar)}", flush=True)
+        return None
+    except Exception as e:
+        print("jeton okunamadi:", e, flush=True)
         return None
 
 
@@ -213,39 +218,44 @@ class Isleyici(BaseHTTPRequestHandler):
 
 
 def ayar_oku(yol):
-    """LiveKit ayar dosyasindaki 'keys:' bolumunu okur."""
+    """LiveKit ayar dosyasindaki 'keys:' bolumunu okur (tirnak, yorum, sekme payli)."""
     sonuc = {}
     try:
-        satirlar = open(yol, encoding="utf-8").read().splitlines()
+        satirlar = open(yol, encoding="utf-8", errors="replace").read().splitlines()
     except OSError:
         return sonuc
     icinde = False
     for s in satirlar:
-        if re.match(r"^keys:\s*$", s):
+        s = s.replace("\t", "    ").rstrip()
+        if re.match(r"^keys:\s*(#.*)?$", s):
             icinde = True
             continue
         if icinde:
-            m = re.match(r"^\s+([^\s:#]+)\s*:\s*(\S+)\s*$", s)
-            if m:
-                sonuc[m.group(1)] = m.group(2).strip("'\"")
-            elif s.strip() and not s.startswith((" ", "\t")):
+            if not s.strip() or s.strip().startswith("#"):
+                continue
+            if not s.startswith(" "):
                 icinde = False
+                continue
+            m = re.match(r"""^\s+(["']?)([^"':#\s]+)\1\s*:\s*(["']?)(.*?)\3\s*(#.*)?$""", s)
+            if m and m.group(4):
+                sonuc[m.group(2)] = m.group(4)
     return sonuc
 
 
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--port", type=int, default=8090)
-    a.add_argument("--ayar", default="/etc/livekit/ayar.yaml")
+    a.add_argument("--ayar", action="append", default=[], help="LiveKit ayar dosyasi (birden cok olabilir)")
     a.add_argument("--anahtar", action="append", default=[], help="KEY:SECRET (test icin)")
     x = a.parse_args()
-    anahtarlar.update(ayar_oku(x.ayar))
+    for y in x.ayar or ["/etc/livekit/ayar.yaml"]:
+        anahtarlar.update(ayar_oku(y))
     for s in x.anahtar:
         k, _, v = s.partition(":")
         anahtarlar[k] = v
     if not anahtarlar:
-        raise SystemExit("LiveKit anahtari bulunamadi (" + x.ayar + ")")
-    print(f"aile sayfasi :{x.port} ({len(anahtarlar)} anahtar)", flush=True)
+        raise SystemExit("LiveKit anahtari bulunamadi: " + ", ".join(x.ayar))
+    print(f"aile sayfasi :{x.port} anahtarlar={list(anahtarlar)}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", x.port), Isleyici).serve_forever()
 
 
