@@ -3,7 +3,7 @@
 # (anahtar varsa ve onaylanirsa) sifreyle SSH girisini kapatma. Ses sunucusuna ve portlara dokunmaz.
 set -u
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
-Y=$'\033[1;32m'; S=$'\033[1;33m'; N=$'\033[0m'
+Y=""; S=""; N=""
 [ "$(id -u)" = 0 ] || { echo "root olarak calistir"; exit 1; }
 
 echo; echo "${S}1) fail2ban ve otomatik güvenlik güncellemesi kuruluyor...${N}"
@@ -21,11 +21,11 @@ cat > /etc/apt/apt.conf.d/20auto-upgrades <<'A'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 A
-systemctl is-active -q fail2ban && echo "  ${Y}✔${N} fail2ban çalışıyor: 5 yanlış şifre deneyen 1 saat engellenir"
-dpkg -l unattended-upgrades | grep -q '^ii' && echo "  ${Y}✔${N} Güvenlik güncellemeleri artık her gün kendiliğinden kurulacak"
+systemctl is-active -q fail2ban && echo "  [TAMAM] fail2ban çalışıyor: 5 yanlış şifre deneyen 1 saat engellenir"
+dpkg -l unattended-upgrades | grep -q '^ii' && echo "  [TAMAM] Güvenlik güncellemeleri artık her gün kendiliğinden kurulacak"
 
 echo; echo "${S}2) Bekleyen güvenlik güncellemeleri kuruluyor (birkaç dakika sürebilir)...${N}"
-unattended-upgrade >/dev/null 2>&1 && echo "  ${Y}✔${N} Güncellemeler kuruldu" || echo "  ! Güncelleme sırasında sorun oldu, yarın kendisi tekrar dener"
+unattended-upgrade >/dev/null 2>&1 && echo "  [TAMAM] Güncellemeler kuruldu" || echo "  ! Güncelleme sırasında sorun oldu, yarın kendisi tekrar dener"
 
 echo; echo "${S}3) root şifresini değiştir${N}"
 echo "   Eski şifre bir ekran görüntüsünde göründüğü için değiştirmen gerekiyor."
@@ -44,7 +44,7 @@ if [ -s /root/.ssh/authorized_keys ] && [ -t 0 ]; then
   read -rp "   Şifreyle giriş kapatılsın mı? (e/h): " c
   if [ "$c" = "e" ] || [ "$c" = "E" ]; then
     printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\n' > /etc/ssh/sshd_config.d/00-daltoncycles.conf
-    if sshd -t 2>/dev/null; then systemctl reload ssh 2>/dev/null || systemctl reload sshd; echo "  ${Y}✔${N} Şifreyle giriş kapatıldı, sadece senin anahtarınla girilir"
+    if sshd -t 2>/dev/null; then systemctl reload ssh 2>/dev/null || systemctl reload sshd; echo "  [TAMAM] Şifreyle giriş kapatıldı, sadece senin anahtarınla girilir"
     else rm -f /etc/ssh/sshd_config.d/00-daltoncycles.conf; echo "  ! Ayar doğrulanamadı, hiçbir şey değiştirilmedi"; fi
   else echo "   Değiştirilmedi."; fi
 else
