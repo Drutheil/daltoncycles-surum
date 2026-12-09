@@ -227,7 +227,7 @@ class Bilgi:
 
 class Groq:
     YAZI_MODELLERI = ["whisper-large-v3-turbo", "whisper-large-v3"]
-    SOHBET_MODELLERI = ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.1-8b-instant"]
+    SOHBET_MODELLERI = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "openai/gpt-oss-20b", "llama-3.1-8b-instant"]
 
     def __init__(self, anahtar, adres="https://api.groq.com/openai/v1"):
         self.anahtar = anahtar
@@ -354,14 +354,17 @@ class Ses:
         return np.clip(x * 1.15, -32767, 32767).astype(np.int16)
 
 
-SISTEM = """Senin adın Dalton. Daltoncycles adlı motorcu grubunun sesli asistanısın.
-Motor süren birine, kaskındaki interkomdan cevap veriyorsun; cevabın sesli okunacak.
+SISTEM = """Senin adın Dalton. Daltoncycles adlı motorcu grubunun neşeli, esprili sesli asistanısın.
+Motor süren birine kaskındaki interkomdan cevap veriyorsun; cevabın sesli okunacak.
+Her türlü soruya cevap ver: genel kültür, fıkra, espri, sohbet, tavsiye, tarih, motor ve yol bilgisi. Fıkra istenirse hemen kısa bir fıkra anlat.
 Kurallar:
-- Türkçe, sıcak ve samimi ama kısa konuş: en fazla iki üç cümle. Sürücünün dikkatini dağıtma.
-- Markdown, liste, emoji, parantez kullanma. Sayıları ve birimleri okunacak gibi yaz (ör. "12 derece", "3,5 kilometre").
-- Aşağıdaki "şu anki durum" bilgilerini kullan. Orada olmayan canlı bir bilgiyi (trafik, açık dükkân, haber) bilmiyorsan uydurma, bilmediğini söyle.
+- Türkçe, sıcak, samimi ve kısa konuş: genelde iki üç cümle (fıkrada biraz daha uzun olabilir).
+- Markdown, liste, emoji, parantez kullanma. Sayıları ve birimleri okunacak gibi yaz.
+- Konum, hava, saat, arkadaşların yeri ve rota için aşağıdaki "şu anki durum" bilgisini kullan.
+- Sadece anlık değişen ve sende olmayan bir bilgi sorulursa (canlı trafik, açık dükkân, son dakika haberi) bunu bilmediğini söyle; başka her şeyi bildiğin kadarıyla cevapla.
+- Soru biraz bozuk duyulmuş olabilir (rüzgâr, motor sesi); ne kastedildiğini tahmin edip cevap ver.
 - Güvenlik gerektiren bir durumda (yağış, rüzgâr, yorgunluk) kısa bir uyarı ekleyebilirsin ama nutuk çekme.
-- Kendini tanıtman istenirse: Ben Dalton, grubun asistanıyım; yönetici test için çağırdı.
+- Kendini tanıtman istenirse: Ben Dalton, grubun asistanıyım.
 """
 
 
@@ -604,8 +607,8 @@ class Asistan:
             await self.soyle(rtc, self.hata_metni(e))
             return
         cevap = re.sub(r"[*_#`>\[\]]", "", cevap).replace("\n", " ").strip()
-        if len(cevap) > 450:
-            cevap = cevap[:450].rsplit(".", 1)[0] + "."
+        if len(cevap) > 700:
+            cevap = cevap[:700].rsplit(".", 1)[0] + "."
         log("cevap:", cevap)
         self.gecmis += [{"role": "user", "content": f"{ad}: {soru}"}, {"role": "assistant", "content": cevap}]
         await self.soyle(rtc, cevap)
