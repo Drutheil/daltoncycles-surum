@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""Daltoncycles aile takip sayfasi.
+
+Uygulama, gruba girdigi davet jetonuyla (LiveKit JWT) bir takip kodu acar ve
+konumunu birkac saniyede bir buraya yazar. Aile, http://SUNUCU:8090/KOD adresinden
+sadece o kisinin konumunu haritada gorur. Kod en fazla 12 saat gecerlidir ve
+uygulamadan kapatilabilir. Veri sadece bellekte tutulur (diske yazilmaz).
+
+Calistirma:  python3 aile.py [--port 8090] [--ayar /etc/livekit/ayar.yaml] [--anahtar KEY:SECRET]
+"""
+import argparse
+import base64
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+SURE = 12 * 3600  # saniye
+KOD = re.compile(r"^[A-Za-z0-9_-]{6,32}$")
+
+anahtarlar = {}  # api anahtari -> gizli
+oturumlar = {}  # kod -> dict
+kilit = threading.Lock()
+
+
+def b64coz(s):
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def jeton_dogrula(jeton):
+    """Gecerli bir LiveKit jetonuysa govdesini, degilse None dondurur."""
+    try:
+        bas, govde, imza = jeton.split(".")
+        g = json.loads(b64coz(govde))
+        gizli = anahtarlar.get(g.get("iss", ""))
+        if not gizli:
+            return None
+        beklenen = hmac.new(gizli.encode(), f"{bas}.{govde}".encode(), hashlib.sha256).digest()
+        if not hmac.compare_digest(beklenen, b64coz(imza)):
+            return None
+        if g.get("exp", 0) < time.time():
+            return None
+        return g
+    except Exception:
+        return None
+
+
+def temizle():
+    simdi = time.time()
+    for k in [k for k, o in oturumlar.items() if o["bitis"] < simdi]:
+        del oturumlar[k]
+
+
+def ac(istek):
+    g = jeton_dogrula(istek.get("jeton", ""))
+    if not g:
+        return 403, {"hata": "jeton gecersiz"}
+    saat = max(1, min(12, int(istek.get("saat", 12))))
+    with kilit:
+        temizle()
+        # Ayni kisinin eski linkleri kapanir
+        for k in [k for k, o in oturumlar.items() if o["kimlik"] == g.get("sub")]:
+            del oturumlar[k]
+        kod = secrets.token_urlsafe(9)
+        yaz = secrets.token_urlsafe(18)
+        oturumlar[kod] = {
+            "kimlik": g.get("sub"), "ad": g.get("name") or "Motorcu", "yaz": yaz,
+            "bitis": time.time() + saat * 3600, "konum": None,
+        }
+    return 200, {"kod": kod, "yaz": yaz, "saat": saat}
+
+
+def konum(kod, istek):
+    with kilit:
+        o = oturumlar.get(kod)
+        if not o or o["bitis"] < time.time():
+            return 404, {"bitti": True}
+        if not hmac.compare_digest(o["yaz"], str(istek.get("yaz", ""))):
+            return 403, {"hata": "yetki yok"}
+        try:
+            a, b = float(istek["a"]), float(istek["o"])
+        except Exception:
+            return 400, {"hata": "konum yok"}
+        o["konum"] = {"a": a, "o": b, "h": float(istek.get("h") or 0), "z": time.time()}
+    return 200, {"tamam": True}
+
+
+def kapat(kod, istek):
+    with kilit:
+        o = oturumlar.get(kod)
+        if o and hmac.compare_digest(o["yaz"], str(istek.get("yaz", ""))):
+            del oturumlar[kod]
+    return 200, {"tamam": True}
+
+
+def oku(kod):
+    with kilit:
+        o = oturumlar.get(kod)
+        if not o or o["bitis"] < time.time():
+            return 404, {"bitti": True}
+        k = o["konum"]
+        cevap = {"ad": o["ad"], "kalan": int(o["bitis"] - time.time())}
+        if k:
+            cevap.update({"a": k["a"], "o": k["o"], "h": k["h"], "once": int(time.time() - k["z"])})
+        return 200, cevap
+
+
+SAYFA = """<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Daltoncycles · Canlı konum</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<style>
+html,body{margin:0;height:100%;background:#14161b;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#fff}
+#harita{position:absolute;inset:0}
+#kart{position:absolute;left:12px;right:12px;top:12px;background:#1f232bee;border-radius:16px;padding:14px 16px;box-shadow:0 4px 18px #0006}
+#ad{font-size:20px;font-weight:700}
+#bilgi{font-size:14px;color:#aab;margin-top:4px}
+#bilgi.uyari{color:#ffc93c}
+#bitti{display:none;position:absolute;inset:0;background:#14161b;align-items:center;justify-content:center;text-align:center;font-size:20px;padding:30px}
+.isaret{width:22px;height:22px;border-radius:50%;background:#ffc93c;border:4px solid #fff;box-shadow:0 0 0 6px #ffc93c55}
+#ortala{position:absolute;right:14px;bottom:26px;background:#ffc93c;color:#14161b;border:0;border-radius:99px;padding:12px 18px;font-weight:700;font-size:15px}
+</style></head><body>
+<div id="harita"></div>
+<div id="kart"><div id="ad">Yükleniyor…</div><div id="bilgi"></div></div>
+<button id="ortala">Konuma git</button>
+<div id="bitti"><div>🏍️<br><br>Konum paylaşımı bitti.<br><span style="font-size:14px;color:#aab">Yolcu linki kapattı ya da süresi doldu.</span></div></div>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+const kod = location.pathname.split('/').filter(Boolean).pop();
+let harita = null, isaret = null, takip = true, sonNokta = null;
+try {
+  harita = new maplibregl.Map({container:'harita', style:'https://tiles.openfreemap.org/styles/liberty', center:[29,41], zoom:9, attributionControl:{compact:true}});
+  harita.on('dragstart', () => takip = false);
+} catch (e) { document.getElementById('harita').innerHTML = '<p style="padding:90px 20px">Harita yüklenemedi.</p>'; }
+document.getElementById('ortala').onclick = () => { takip = true; if (sonNokta && harita) harita.easeTo({center: sonNokta, zoom: Math.max(harita.getZoom(), 14)}); };
+function sure(s){ if (s < 60) return s + ' sn'; if (s < 3600) return Math.round(s/60) + ' dk'; return Math.round(s/3600) + ' saat'; }
+async function yenile(){
+  try {
+    const r = await fetch('/v/' + kod, {cache:'no-store'});
+    const d = await r.json();
+    if (d.bitti) { document.getElementById('bitti').style.display = 'flex'; return; }
+    document.getElementById('ad').textContent = d.ad + ' · canlı konum';
+    const b = document.getElementById('bilgi');
+    if (d.a === undefined) { b.textContent = 'Konum bekleniyor…'; b.className = ''; }
+    else {
+      const eski = d.once > 120;
+      b.className = eski ? 'uyari' : '';
+      b.textContent = (eski ? 'Bağlantı yok (çekmeyen bir yerde olabilir) · son konum ' + sure(d.once) + ' önce'
+        : 'Son güncelleme ' + sure(d.once) + ' önce' + (d.h > 3 ? ' · ' + Math.round(d.h) + ' km/s' : ' · duruyor'))
+        + ' · link ' + sure(d.kalan) + ' daha açık';
+      sonNokta = [d.o, d.a];
+      if (harita) {
+        if (!isaret) { const e = document.createElement('div'); e.className = 'isaret'; isaret = new maplibregl.Marker({element:e}).setLngLat(sonNokta).addTo(harita); harita.jumpTo({center:sonNokta, zoom:14}); }
+        else { isaret.setLngLat(sonNokta); if (takip) harita.easeTo({center: sonNokta, duration: 800}); }
+      }
+    }
+  } catch (e) { document.getElementById('bilgi').textContent = 'Sunucuya ulaşılamıyor, tekrar deneniyor…'; }
+  setTimeout(yenile, 3000);
+}
+yenile();
+</script></body></html>"""
+
+
+class Isleyici(BaseHTTPRequestHandler):
+    server_version = "Daltoncycles"
+
+    def log_message(self, *a):
+        pass
+
+    def gonder(self, kod, veri, tur="application/json; charset=utf-8"):
+        govde = veri.encode() if isinstance(veri, str) else json.dumps(veri).encode()
+        self.send_response(kod)
+        self.send_header("Content-Type", tur)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(govde)))
+        self.end_headers()
+        self.wfile.write(govde)
+
+    def govde(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 10000:
+            return {}
+        try:
+            return json.loads(self.rfile.read(n) or b"{}")
+        except Exception:
+            return {}
+
+    def do_GET(self):
+        p = self.path.split("?")[0].strip("/").split("/")
+        if p == [""] or p == ["saglik"]:
+            return self.gonder(200, {"daltoncycles": "aile", "tamam": True})
+        if len(p) == 2 and p[0] == "v" and KOD.match(p[1]):
+            return self.gonder(*oku(p[1]))
+        if len(p) == 1 and KOD.match(p[0]):
+            return self.gonder(200, SAYFA, "text/html; charset=utf-8")
+        self.gonder(404, {"hata": "yok"})
+
+    def do_POST(self):
+        p = self.path.split("?")[0].strip("/").split("/")
+        istek = self.govde()
+        if p == ["ac"]:
+            return self.gonder(*ac(istek))
+        if len(p) == 2 and p[0] == "k" and KOD.match(p[1]):
+            return self.gonder(*konum(p[1], istek))
+        if len(p) == 2 and p[0] == "kapat" and KOD.match(p[1]):
+            return self.gonder(*kapat(p[1], istek))
+        self.gonder(404, {"hata": "yok"})
+
+
+def ayar_oku(yol):
+    """LiveKit ayar dosyasindaki 'keys:' bolumunu okur."""
+    sonuc = {}
+    try:
+        satirlar = open(yol, encoding="utf-8").read().splitlines()
+    except OSError:
+        return sonuc
+    icinde = False
+    for s in satirlar:
+        if re.match(r"^keys:\s*$", s):
+            icinde = True
+            continue
+        if icinde:
+            m = re.match(r"^\s+([^\s:#]+)\s*:\s*(\S+)\s*$", s)
+            if m:
+                sonuc[m.group(1)] = m.group(2).strip("'\"")
+            elif s.strip() and not s.startswith((" ", "\t")):
+                icinde = False
+    return sonuc
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument("--port", type=int, default=8090)
+    a.add_argument("--ayar", default="/etc/livekit/ayar.yaml")
+    a.add_argument("--anahtar", action="append", default=[], help="KEY:SECRET (test icin)")
+    x = a.parse_args()
+    anahtarlar.update(ayar_oku(x.ayar))
+    for s in x.anahtar:
+        k, _, v = s.partition(":")
+        anahtarlar[k] = v
+    if not anahtarlar:
+        raise SystemExit("LiveKit anahtari bulunamadi (" + x.ayar + ")")
+    print(f"aile sayfasi :{x.port} ({len(anahtarlar)} anahtar)", flush=True)
+    ThreadingHTTPServer(("0.0.0.0", x.port), Isleyici).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
