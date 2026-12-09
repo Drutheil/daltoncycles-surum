@@ -38,24 +38,18 @@ GROQ="$AYARDIZ/groq"
 if [ -n "${GROQ_ANAHTAR:-}" ]; then
   printf '%s' "$GROQ_ANAHTAR" > "$GROQ"
 elif [ -s "$GROQ" ]; then
-  read -r -p "  Kayitli anahtar var. Degistirmek ister misin? (e/H): " C </dev/tty || C=""
-  [ "${C,,}" = "e" ] && rm -f "$GROQ"
+  echo "  Kayitli anahtar korunuyor (uygulamadan degistirebilirsin)."
+else
+  echo "  Anahtar yok: uygulamada Ayarlar > Yonetici > 'Groq anahtarini gir' ile gir."
 fi
-while [ ! -s "$GROQ" ]; do
-  echo "  console.groq.com -> API Keys -> Create API Key. Anahtari kopyala."
-  read -r -s -p "  Anahtari buraya yapistir (ekranda gorunmez) ve Enter'a bas: " K </dev/tty; echo
-  K=$(printf '%s' "$K" | tr -d '[:space:]')
-  KOD=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $K" "${GROQ_ADRES:-https://api.groq.com/openai/v1}/models" || true)
-  if [ "$KOD" = 200 ]; then printf '%s' "$K" > "$GROQ"; echo -e "  ${YESIL}Anahtar calisiyor.${NORMAL}"
-  else echo -e "  ${SARI}Anahtar kabul edilmedi (kod $KOD). Tekrar dene.${NORMAL}"; fi
-done
 
 echo "4/5 Servis kuruluyor..."
 id dcasistan >/dev/null 2>&1 || useradd --system --home-dir "$DIZIN" --no-create-home --shell /usr/sbin/nologin dcasistan
 rm -f "$AYARDIZ"/anahtar*.yaml
 ARG=""; n=0
 for f in $ADAY; do n=$((n+1)); install -m 600 -o dcasistan -g dcasistan "$f" "$AYARDIZ/anahtar$n.yaml"; ARG="$ARG --ayar $AYARDIZ/anahtar$n.yaml"; done
-chown dcasistan:dcasistan "$GROQ"; chmod 600 "$GROQ"
+chown dcasistan:dcasistan "$AYARDIZ"; chmod 700 "$AYARDIZ"
+[ -f "$GROQ" ] && { chown dcasistan:dcasistan "$GROQ"; chmod 600 "$GROQ"; }
 chown -R dcasistan:dcasistan "$DIZIN"
 cat > /etc/systemd/system/daltoncycles-asistan.service <<EOF
 [Unit]
@@ -72,7 +66,7 @@ User=dcasistan
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
-ReadWritePaths=$DIZIN
+ReadWritePaths=$DIZIN $AYARDIZ
 MemoryMax=900M
 
 [Install]
@@ -83,13 +77,15 @@ systemctl enable -q daltoncycles-asistan
 systemctl restart daltoncycles-asistan
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then ufw allow 8091/tcp >/dev/null; fi
 
-echo "5/5 Deneme (ses -> yazi -> cevap)..."
-if runuser -u dcasistan -- env RUST_LOG=error HOME=$DIZIN "$DIZIN/venv/bin/python" "$DIZIN/asistan.py" --dene \
-     --ses "$DIZIN/ses/tr_TR-dfki-medium.onnx" --groq-dosya "$GROQ" ${GROQ_ADRES:+--groq-adres "$GROQ_ADRES"} $ARG; then
-  sleep 2
-  if curl -fsS http://127.0.0.1:8091/saglik >/dev/null; then
-    echo -e "\n${YESIL}Asistan hazir. Uygulamada Ayarlar > Yonetici > 'Asistani cagir'.${NORMAL}"
-    exit 0
-  fi
+echo "5/5 Deneme..."
+if [ -s "$GROQ" ]; then
+  runuser -u dcasistan -- env RUST_LOG=error HOME=$DIZIN "$DIZIN/venv/bin/python" "$DIZIN/asistan.py" --dene \
+     --ses "$DIZIN/ses/tr_TR-dfki-medium.onnx" --groq-dosya "$GROQ" ${GROQ_ADRES:+--groq-adres "$GROQ_ADRES"} $ARG \
+     || echo -e "  ${SARI}Anahtar calismadi. Uygulamadan yeni anahtar gir.${NORMAL}"
+fi
+sleep 2
+if curl -fsS http://127.0.0.1:8091/saglik >/dev/null; then
+  echo -e "\n${YESIL}Asistan hazir. Uygulamada Ayarlar > Yonetici bolumune bak.${NORMAL}"
+  exit 0
 fi
 echo "Bir sorun var. Kayit:"; journalctl -u daltoncycles-asistan -n 30 --no-pager; exit 1

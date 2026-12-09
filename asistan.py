@@ -237,7 +237,19 @@ class Groq:
         self.secildi = False
         self.modelleri_sec()
 
+    def dene(self, anahtar):
+        try:
+            istek = urllib.request.Request(self.adres + "/models", headers={
+                "Authorization": "Bearer " + anahtar, "User-Agent": "Daltoncycles-Asistan/1.0"})
+            with urllib.request.urlopen(istek, timeout=15) as c:
+                return c.status == 200
+        except Exception as e:
+            log("anahtar denemesi:", e)
+            return False
+
     def modelleri_sec(self):
+        if not self.anahtar:
+            return
         """Groq'ta su an acik modellere gore secer (modeller zamanla degisiyor)."""
         try:
             istek = urllib.request.Request(self.adres + "/models", headers={
@@ -640,7 +652,7 @@ def sunucu_baslat(port, asistan):
 
         def do_GET(self):
             if self.path in ("/", "/saglik", "/durum"):
-                return self.gonder(200, {"daltoncycles": "asistan", "odada": asistan.odada})
+                return self.gonder(200, {"daltoncycles": "asistan", "odada": asistan.odada, "anahtar": bool(asistan.groq.anahtar)})
             self.gonder(404, {"hata": "yok"})
 
         def do_POST(self):
@@ -649,13 +661,34 @@ def sunucu_baslat(port, asistan):
                 istek = json.loads(self.rfile.read(min(n, 20000)) or b"{}")
             except Exception:
                 istek = {}
-            if self.path not in ("/cagir", "/gonder"):
+            if self.path not in ("/cagir", "/gonder", "/anahtar"):
                 return self.gonder(404, {"hata": "yok"})
             g = yonetici_mi(str(istek.get("jeton", "")), asistan.anahtarlar)
             if not g:
                 log("yetkisiz istek reddedildi")
                 return self.gonder(403, {"hata": "sadece yonetici"})
+            if self.path == "/anahtar":
+                yeni = re.sub(r"\s+", "", str(istek.get("anahtar", "")))
+                if not yeni or not asistan.groq.dene(yeni):
+                    log("gecersiz groq anahtari reddedildi")
+                    return self.gonder(400, {"hata": "anahtar gecersiz"})
+                try:
+                    gecici = asistan.groq_dosya + ".yeni"
+                    with open(gecici, "w") as f:
+                        f.write(yeni)
+                    os.chmod(gecici, 0o600)
+                    os.replace(gecici, asistan.groq_dosya)
+                except OSError as e:
+                    log("anahtar kaydedilemedi:", e)
+                    return self.gonder(500, {"hata": "kaydedilemedi"})
+                asistan.groq.anahtar = yeni
+                asistan.groq.secildi = False
+                asistan.groq.modelleri_sec()
+                log("groq anahtari uygulamadan guncellendi")
+                return self.gonder(200, {"tamam": True})
             if self.path == "/cagir":
+                if not asistan.groq.anahtar:
+                    return self.gonder(409, {"hata": "anahtar yok"})
                 log("cagirildi:", g.get("name"))
                 asistan.cagir(g.get("sub", ""))
             else:
@@ -692,7 +725,7 @@ def main():
     except OSError:
         groq_anahtar = os.environ.get("GROQ_ANAHTAR", "")
     if not groq_anahtar:
-        raise SystemExit("Groq anahtari yok: " + x.groq_dosya)
+        log("Groq anahtari yok; uygulamadan (Ayarlar > Yonetici) girilebilir")
     groq = Groq(groq_anahtar, x.groq_adres)
     ses = Ses(x.ses)
 
@@ -713,6 +746,7 @@ def main():
         raise SystemExit("LiveKit anahtari bulunamadi")
 
     asistan = Asistan(x.sunucu, anahtarlar, ses, groq, x.sure)
+    asistan.groq_dosya = x.groq_dosya
 
     async def ana():
         asistan.loop = asyncio.get_running_loop()
