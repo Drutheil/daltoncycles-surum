@@ -226,9 +226,38 @@ class Bilgi:
 # ---------------------------------------------------------------- Groq
 
 class Groq:
+    YAZI_MODELLERI = ["whisper-large-v3-turbo", "whisper-large-v3"]
+    SOHBET_MODELLERI = ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.1-8b-instant"]
+
     def __init__(self, anahtar, adres="https://api.groq.com/openai/v1"):
         self.anahtar = anahtar
         self.adres = adres.rstrip("/")
+        self.yazi_modeli = self.YAZI_MODELLERI[0]
+        self.sohbet_modelleri = list(self.SOHBET_MODELLERI)
+        self.secildi = False
+        self.modelleri_sec()
+
+    def modelleri_sec(self):
+        """Groq'ta su an acik modellere gore secer (modeller zamanla degisiyor)."""
+        try:
+            istek = urllib.request.Request(self.adres + "/models", headers={
+                "Authorization": "Bearer " + self.anahtar, "User-Agent": "Daltoncycles-Asistan/1.0"})
+            with urllib.request.urlopen(istek, timeout=15) as c:
+                var = [m.get("id", "") for m in json.loads(c.read()).get("data", [])]
+        except Exception as e:
+            log("model listesi alinamadi:", e)
+            return
+        if not var:
+            return
+        self.secildi = True
+        yazi = [m for m in self.YAZI_MODELLERI if m in var] + [m for m in var if "whisper" in m and m not in self.YAZI_MODELLERI]
+        if yazi:
+            self.yazi_modeli = yazi[0]
+        sohbet = [m for m in self.SOHBET_MODELLERI if m in var]
+        sohbet += [m for m in var if m not in sohbet and not re.search(r"whisper|guard|tts|orpheus|playai|distil|compound", m)]
+        if sohbet:
+            self.sohbet_modelleri = sohbet[:4]
+        log("modeller:", self.yazi_modeli, "/", ", ".join(self.sohbet_modelleri))
 
     def _istek(self, yol, govde, tur):
         istek = urllib.request.Request(self.adres + yol, data=govde, headers={
@@ -237,9 +266,21 @@ class Groq:
             return json.loads(c.read())
 
     def yaziya(self, wav):
+        if not self.secildi:
+            self.modelleri_sec()
+        try:
+            return self._yaziya(wav)
+        except urllib.error.HTTPError as e:
+            if e.code not in (400, 404):
+                raise
+            log("yazi modeli calismadi, modeller yeniden seciliyor:", self.yazi_modeli, e.code)
+            self.modelleri_sec()
+            return self._yaziya(wav)
+
+    def _yaziya(self, wav):
         sinir = "----dc" + uuid.uuid4().hex
         parca = []
-        for ad, deger in (("model", "whisper-large-v3-turbo"), ("language", "tr"), ("response_format", "json"), ("temperature", "0"),
+        for ad, deger in (("model", self.yazi_modeli), ("language", "tr"), ("response_format", "json"), ("temperature", "0"),
                           ("prompt", "Dalton, motorcu grubu, rota, mola, benzin.")):
             parca.append(f'--{sinir}\r\nContent-Disposition: form-data; name="{ad}"\r\n\r\n{deger}\r\n'.encode())
         parca.append(f'--{sinir}\r\nContent-Disposition: form-data; name="file"; filename="ses.wav"\r\nContent-Type: audio/wav\r\n\r\n'.encode()
@@ -248,12 +289,19 @@ class Groq:
         return self._istek("/audio/transcriptions", b"".join(parca), "multipart/form-data; boundary=" + sinir).get("text", "").strip()
 
     def cevap(self, mesajlar):
+        if not self.secildi:
+            self.modelleri_sec()
         son = None
-        for model in ("llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
+        for model in self.sohbet_modelleri:
             try:
-                d = self._istek("/chat/completions", json.dumps({
-                    "model": model, "messages": mesajlar, "max_tokens": 220, "temperature": 0.6}).encode(), "application/json")
-                return d["choices"][0]["message"]["content"].strip()
+                govde = {"model": model, "messages": mesajlar, "max_tokens": 220, "temperature": 0.6}
+                if "gpt-oss" in model:  # dusunen model: dusunmeyi kisa tut, cevaba yer kalsin
+                    govde.update({"max_tokens": 1200, "reasoning_effort": "low"})
+                d = self._istek("/chat/completions", json.dumps(govde).encode(), "application/json")
+                metin = (d["choices"][0]["message"].get("content") or "").strip()
+                if metin:
+                    return metin
+                log("bos cevap:", model)
             except urllib.error.HTTPError as e:
                 son = e
                 if e.code in (401, 403):
@@ -654,6 +702,7 @@ def main():
         k = pcm.astype(np.float32)
         on6 = np.interp(np.arange(int(len(k) / 3)) * 3, np.arange(len(k)), k).astype(np.int16)
         print("1/3 ses uretildi:", round(len(pcm) / 48000, 1), "sn,", round(time.time() - t, 1), "sn surdu", flush=True)
+        print("   modeller:", groq.yazi_modeli, "/", ", ".join(groq.sohbet_modelleri), flush=True)
         duydu = groq.yaziya(wav_yap(on6))
         print("2/3 yaziya cevrildi:", duydu, flush=True)
         c = groq.cevap([{"role": "system", "content": SISTEM}, {"role": "user", "content": "Emre: Kendini bir cümleyle tanıtır mısın?"}])
