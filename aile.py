@@ -24,6 +24,8 @@ KOD = re.compile(r"^[A-Za-z0-9_-]{6,32}$")
 
 anahtarlar = {}  # api anahtari -> gizli
 oturumlar = {}  # kod -> dict
+kayitlar = {}  # kaza ses kaydi: kod -> (zaman, ad, wav)
+KAYIT_SURE = 7 * 86400
 kilit = threading.Lock()
 
 
@@ -119,6 +121,49 @@ def oku(kod):
         return 200, cevap
 
 
+def kayit_yukle(kod, jeton, veri):
+    g = jeton_dogrula(jeton)
+    if not g:
+        return 403, {"hata": "jeton gecersiz"}
+    if len(veri) < 44 or veri[:4] != b"RIFF" or veri[8:12] != b"WAVE":
+        return 400, {"hata": "wav degil"}
+    with kilit:
+        simdi = time.time()
+        for k in [k for k, v in kayitlar.items() if v[0] < simdi - KAYIT_SURE]:
+            del kayitlar[k]
+        while len(kayitlar) >= 40:
+            del kayitlar[min(kayitlar, key=lambda k: kayitlar[k][0])]
+        kayitlar[kod] = (simdi, g.get("name") or "Motorcu", veri)
+    print(f"kaza kaydi alindi: {len(veri)} bayt", flush=True)
+    return 200, {"tamam": True}
+
+
+KAYIT_SAYFA = """<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">%s
+<title>Daltoncycles · Kaza ses kaydı</title>
+<style>body{margin:0;background:#14161b;color:#fff;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;text-align:center}
+.k{background:#1f232b;border-radius:20px;padding:28px 24px;max-width:420px;width:88%%}h1{font-size:22px;margin:0 0 6px}p{color:#aab;margin:8px 0 18px}
+audio{width:100%%}.u{color:#ff5a5f;font-weight:700;letter-spacing:.06em;font-size:13px}</style></head>
+<body><div class="k"><div class="u">ACİL DURUM</div><h1>%s</h1><p>%s</p>%s</div></body></html>"""
+
+
+def kayit_sayfa(kod):
+    with kilit:
+        v = kayitlar.get(kod)
+    if not v:
+        return KAYIT_SAYFA % ('<meta http-equiv="refresh" content="5">', "Ses kaydı hazırlanıyor",
+                              "Kaza anından sonraki 15 saniye kaydediliyor. Bu sayfa kendini yeniliyor.", "")
+    import datetime
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo("Europe/Istanbul")
+    except Exception:
+        tz = datetime.timezone(datetime.timedelta(hours=3))
+    saat = datetime.datetime.fromtimestamp(v[0], tz).strftime("%d.%m.%Y %H:%M")
+    return KAYIT_SAYFA % ("", f"{v[1]} · kaza ses kaydı", f"{saat} · interkom mikrofonundan 15 saniye",
+                          f'<audio controls autoplay src="/kayit/{kod}.wav"></audio>')
+
+
 SAYFA = """<!DOCTYPE html>
 <html lang="tr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
@@ -193,7 +238,7 @@ class Isleyici(BaseHTTPRequestHandler):
         pass
 
     def gonder(self, kod, veri, tur="application/json; charset=utf-8"):
-        govde = veri.encode() if isinstance(veri, str) else json.dumps(veri).encode()
+        govde = veri if isinstance(veri, bytes) else veri.encode() if isinstance(veri, str) else json.dumps(veri).encode()
         self.send_response(kod)
         self.send_header("Content-Type", tur)
         self.send_header("Cache-Control", "no-store")
@@ -216,12 +261,27 @@ class Isleyici(BaseHTTPRequestHandler):
             return self.gonder(200, {"daltoncycles": "aile", "tamam": True})
         if len(p) == 2 and p[0] == "v" and KOD.match(p[1]):
             return self.gonder(*oku(p[1]))
+        if len(p) == 2 and p[0] == "kayit" and p[1].endswith(".wav") and KOD.match(p[1][:-4]):
+            with kilit:
+                v = kayitlar.get(p[1][:-4])
+            if not v:
+                return self.gonder(404, {"hata": "yok"})
+            return self.gonder(200, v[2], "audio/wav")
+        if len(p) == 2 and p[0] == "kayit" and KOD.match(p[1]):
+            return self.gonder(200, kayit_sayfa(p[1]), "text/html; charset=utf-8")
         if len(p) == 1 and KOD.match(p[0]):
             return self.gonder(200, SAYFA, "text/html; charset=utf-8")
         self.gonder(404, {"hata": "yok"})
 
     def do_POST(self):
         p = self.path.split("?")[0].strip("/").split("/")
+        if len(p) == 2 and p[0] == "kayit" and KOD.match(p[1]):
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > 4_000_000:
+                return self.gonder(413, {"hata": "cok buyuk"})
+            veri = self.rfile.read(n)
+            jeton = (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+            return self.gonder(*kayit_yukle(p[1], jeton, veri))
         istek = self.govde()
         if p == ["ac"]:
             return self.gonder(*ac(istek))
