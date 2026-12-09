@@ -86,11 +86,16 @@ def konum(kod, istek):
             return 404, {"bitti": True}
         if not hmac.compare_digest(o["yaz"], str(istek.get("yaz", ""))):
             return 403, {"hata": "yetki yok"}
+        durdu = bool(istek.get("durdu"))
         try:
             a, b = float(istek["a"]), float(istek["o"])
         except Exception:
-            return 400, {"hata": "konum yok"}
-        o["konum"] = {"a": a, "o": b, "h": float(istek.get("h") or 0), "z": time.time()}
+            if not durdu:
+                return 400, {"hata": "konum yok"}
+            o["durdu"] = True
+            return 200, {"tamam": True}
+        o["konum"] = {"a": a, "o": b, "h": 0.0 if durdu else float(istek.get("h") or 0), "z": time.time()}
+        o["durdu"] = durdu
     return 200, {"tamam": True}
 
 
@@ -108,7 +113,7 @@ def oku(kod):
         if not o or o["bitis"] < time.time():
             return 404, {"bitti": True}
         k = o["konum"]
-        cevap = {"ad": o["ad"], "kalan": int(o["bitis"] - time.time())}
+        cevap = {"ad": o["ad"], "kalan": int(o["bitis"] - time.time()), "durdu": bool(o.get("durdu"))}
         if k:
             cevap.update({"a": k["a"], "o": k["o"], "h": k["h"], "once": int(time.time() - k["z"])})
         return 200, cevap
@@ -122,13 +127,15 @@ SAYFA = """<!DOCTYPE html>
 <style>
 html,body{margin:0;height:100%;background:#14161b;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#fff}
 #harita{position:absolute;inset:0}
-#kart{position:absolute;left:12px;right:12px;top:12px;background:#1f232bee;border-radius:16px;padding:14px 16px;box-shadow:0 4px 18px #0006}
+#kart{position:absolute;z-index:5;left:12px;right:12px;top:12px;background:#1f232bee;border-radius:16px;padding:14px 16px;box-shadow:0 4px 18px #0006}
 #ad{font-size:20px;font-weight:700}
 #bilgi{font-size:14px;color:#aab;margin-top:4px}
 #bilgi.uyari{color:#ffc93c}
 #bitti{display:none;position:absolute;inset:0;background:#14161b;align-items:center;justify-content:center;text-align:center;font-size:20px;padding:30px}
+.vurgu{animation:vurgu 1.2s ease-out 2}
+@keyframes vurgu{0%{box-shadow:0 0 0 6px #ffc93c88}100%{box-shadow:0 0 0 40px #ffc93c00}}
 .isaret{width:22px;height:22px;border-radius:50%;background:#ffc93c;border:4px solid #fff;box-shadow:0 0 0 6px #ffc93c55}
-#ortala{position:absolute;right:14px;bottom:26px;background:#ffc93c;color:#14161b;border:0;border-radius:99px;padding:12px 18px;font-weight:700;font-size:15px}
+#ortala{position:absolute;z-index:5;right:14px;bottom:48px;box-shadow:0 4px 14px #0007;background:#ffc93c;color:#14161b;border:0;border-radius:99px;padding:12px 18px;font-weight:700;font-size:15px}
 </style></head><body>
 <div id="harita"></div>
 <div id="kart"><div id="ad">Yükleniyor…</div><div id="bilgi"></div></div>
@@ -142,7 +149,14 @@ try {
   harita = new maplibregl.Map({container:'harita', style:'https://tiles.openfreemap.org/styles/liberty', center:[29,41], zoom:9, attributionControl:{compact:true}});
   harita.on('dragstart', () => takip = false);
 } catch (e) { document.getElementById('harita').innerHTML = '<p style="padding:90px 20px">Harita yüklenemedi.</p>'; }
-document.getElementById('ortala').onclick = () => { takip = true; if (sonNokta && harita) harita.easeTo({center: sonNokta, zoom: Math.max(harita.getZoom(), 14)}); };
+document.getElementById('ortala').onclick = () => {
+  takip = true;
+  if (!sonNokta || !harita) { document.getElementById('bilgi').textContent = 'Henüz konum gelmedi, birazdan tekrar dene.'; return; }
+  // Zaten oradaysa da hareket gorunsun: biraz uzaklas, sonra konuma yaklas
+  const z = harita.getZoom() >= 16.5 ? 13 : 17;
+  harita.flyTo({center: sonNokta, zoom: z, speed: 1.6});
+  if (isaret) { const e = isaret.getElement(); e.classList.remove('vurgu'); void e.offsetWidth; e.classList.add('vurgu'); }
+};
 function sure(s){ if (s < 60) return s + ' sn'; if (s < 3600) return Math.round(s/60) + ' dk'; return Math.round(s/3600) + ' saat'; }
 async function yenile(){
   try {
@@ -154,8 +168,9 @@ async function yenile(){
     if (d.a === undefined) { b.textContent = 'Konum bekleniyor…'; b.className = ''; }
     else {
       const eski = d.once > 120;
-      b.className = eski ? 'uyari' : '';
-      b.textContent = (eski ? 'Bağlantı yok (çekmeyen bir yerde olabilir) · son konum ' + sure(d.once) + ' önce'
+      b.className = (eski || d.durdu) ? 'uyari' : '';
+      b.textContent = d.durdu ? (d.ad + ' sohbetten çıktı, paylaşım duraklatıldı · son konum ' + sure(d.once) + ' önce · tekrar bağlanınca devam eder')
+        : (eski ? 'Bağlantı yok (çekmeyen bir yerde olabilir) · son konum ' + sure(d.once) + ' önce'
         : 'Son güncelleme ' + sure(d.once) + ' önce' + (d.h > 3 ? ' · ' + Math.round(d.h) + ' km/s' : ' · duruyor'))
         + ' · link ' + sure(d.kalan) + ' daha açık';
       sonNokta = [d.o, d.a];
