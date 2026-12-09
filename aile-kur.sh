@@ -34,6 +34,7 @@ ExecStart=/usr/bin/python3 $DIZIN/aile.py --port 8090$ARG
 Restart=always
 RestartSec=3
 User=dcaile
+StateDirectory=daltoncycles-aile
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

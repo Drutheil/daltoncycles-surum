@@ -10,6 +10,7 @@ Calistirma:  python3 aile.py [--port 8090] [--ayar /etc/livekit/ayar.yaml] [--an
 """
 import argparse
 import base64
+import os
 import hashlib
 import hmac
 import json
@@ -31,6 +32,93 @@ kilit = threading.Lock()
 
 def b64coz(s):
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def imza_coz(jeton):
+    """Imzasi dogruysa (govde, iss, gizli) dondurur; sureye bakmaz."""
+    try:
+        bas, govde, imza = jeton.split(".")
+        g = json.loads(b64coz(govde))
+        iss = g.get("iss", "")
+        adaylar = ([(iss, anahtarlar[iss])] if iss in anahtarlar else []) + [(k, v) for k, v in anahtarlar.items() if k != iss]
+        imza_b = b64coz(imza)
+        for ad, gizli in adaylar:
+            beklenen = hmac.new(gizli.encode(), f"{bas}.{govde}".encode(), hashlib.sha256).digest()
+            if hmac.compare_digest(beklenen, imza_b):
+                return g, ad, gizli
+    except Exception as e:
+        print("jeton okunamadi:", e, flush=True)
+    return None
+
+
+def b64(b):
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def jeton_imzala(govde, gizli):
+    bas = b64(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
+    g = b64(json.dumps(govde, separators=(",", ":"), ensure_ascii=False).encode())
+    imza = hmac.new(gizli.encode(), f"{bas}.{g}".encode(), hashlib.sha256).digest()
+    return f"{bas}.{g}.{b64(imza)}"
+
+
+KALICI = 2 * 365 * 86400
+kullanilan = {}  # tek kullanimlik davetler: kimlik -> kullanilma zamani
+kullanilan_dosya = None
+
+
+def kullanilan_yukle(dizin):
+    global kullanilan_dosya
+    try:
+        os.makedirs(dizin, exist_ok=True)
+        kullanilan_dosya = os.path.join(dizin, "kullanilan-davetler.json")
+        if os.path.exists(kullanilan_dosya):
+            kullanilan.update(json.load(open(kullanilan_dosya)))
+        open(kullanilan_dosya + ".tmp", "w").close()
+        os.remove(kullanilan_dosya + ".tmp")
+        print(f"kullanilan davetler: {kullanilan_dosya} ({len(kullanilan)})", flush=True)
+    except Exception as e:
+        kullanilan_dosya = None
+        print("UYARI: kullanilan davet listesi diske yazilamiyor, sadece bellekte:", e, flush=True)
+
+
+def kullanilan_kaydet():
+    if not kullanilan_dosya:
+        return
+    tmp = kullanilan_dosya + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(kullanilan, f)
+    os.replace(tmp, kullanilan_dosya)
+
+
+def davet_takas(istek):
+    """Tek kullanimlik davet jetonunu kisiye ozel kalici jetonla degistirir."""
+    s = imza_coz(str(istek.get("jeton", "")))
+    if not s:
+        return 403, {"hata": "gecersiz"}
+    g, _, gizli = s
+    if g.get("davet") != 1:
+        return 400, {"hata": "davet degil"}
+    if g.get("exp", 0) < time.time():
+        return 410, {"hata": "suresi dolmus"}
+    kimlik = str(g.get("sub", ""))
+    if not kimlik:
+        return 400, {"hata": "kimlik yok"}
+    with kilit:
+        if kimlik in kullanilan:
+            print(f"davet ikinci kez denendi: {kimlik}", flush=True)
+            return 409, {"hata": "kullanilmis"}
+        kullanilan[kimlik] = int(time.time())
+        kullanilan_kaydet()
+    simdi = int(time.time())
+    yeni = {k: v for k, v in g.items() if k not in ("davet", "exp", "nbf")}
+    yeni["nbf"] = simdi - 600
+    yeni["exp"] = simdi + KALICI
+    v = dict(g.get("video") or {})
+    v["roomJoin"] = True
+    yeni["video"] = v
+    print(f"davet kullanildi: {kimlik}", flush=True)
+    return 200, {"jeton": jeton_imzala(yeni, gizli)}
 
 
 def jeton_dogrula(jeton):
@@ -283,6 +371,8 @@ class Isleyici(BaseHTTPRequestHandler):
             jeton = (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
             return self.gonder(*kayit_yukle(p[1], jeton, veri))
         istek = self.govde()
+        if p == ["davet"]:
+            return self.gonder(*davet_takas(istek))
         if p == ["ac"]:
             return self.gonder(*ac(istek))
         if len(p) == 2 and p[0] == "k" and KOD.match(p[1]):
@@ -322,7 +412,9 @@ def main():
     a.add_argument("--port", type=int, default=8090)
     a.add_argument("--ayar", action="append", default=[], help="LiveKit ayar dosyasi (birden cok olabilir)")
     a.add_argument("--anahtar", action="append", default=[], help="KEY:SECRET (test icin)")
+    a.add_argument("--durum", default=os.environ.get("STATE_DIRECTORY", "/var/lib/daltoncycles-aile"), help="kullanilan davet listesi klasoru")
     x = a.parse_args()
+    kullanilan_yukle(x.durum)
     for y in x.ayar or ["/etc/livekit/ayar.yaml"]:
         anahtarlar.update(ayar_oku(y))
     for s in x.anahtar:
