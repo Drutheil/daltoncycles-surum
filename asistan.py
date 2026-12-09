@@ -39,7 +39,8 @@ except Exception:  # pragma: no cover
 
 ODA = "daltoncycles"
 KIMLIK = "asistan"
-UYANMA = re.compile(r"^\W*(?:hey\s+|alo\s+|hey,\s*)?(dalton|daltın|daltin|dolton|delton|daltan|dalt[oı]n'?a?|asistan)\b[\s,.!?:;-]*", re.I)
+# Whisper "Dalton"u ruzgarda farkli yazabiliyor: Daltın, Dalto, Delton, Walton, Daltonu...
+UYANMA = re.compile(r"^\W*(?:(?:hey|alo|ey|ya|bak)\W+)?(?:[dtw][aeoı]l?t[oaıuöe]n?\w{0,2}|dalto|asistan\w{0,2})(?=\W|$)[\s,.!?:;'’-]*", re.I)
 CIKIS = re.compile(r"^(?:çık|cik|çıkabilirsin|git|gidebilirsin|kapan|kendini kapat|görüşürüz|hoşça kal)\W*$", re.I)
 
 def log(*a):
@@ -115,6 +116,17 @@ def wav_yap(pcm16, hiz=16000):
         w.setframerate(hiz)
         w.writeframes(pcm16.astype(np.int16).tobytes())
     return b.getvalue()
+
+
+def sesi_ac(pcm):
+    """Kisik gelen sesi yukseltir (tepe ~ -3 dBFS), Whisper daha iyi anlasin."""
+    x = pcm.astype(np.float32)
+    x -= x.mean() if len(x) else 0
+    tepe = np.percentile(np.abs(x), 99.5) if len(x) else 0
+    if tepe < 1:
+        return pcm
+    k = min(12.0, 23000.0 / tepe)
+    return np.clip(x * k, -32767, 32767).astype(np.int16)
 
 
 def mesafe(a, b):
@@ -226,7 +238,7 @@ class Bilgi:
 # ---------------------------------------------------------------- Groq
 
 class Groq:
-    YAZI_MODELLERI = ["whisper-large-v3-turbo", "whisper-large-v3"]
+    YAZI_MODELLERI = ["whisper-large-v3", "whisper-large-v3-turbo"]
     SOHBET_MODELLERI = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "openai/gpt-oss-20b", "llama-3.1-8b-instant"]
 
     def __init__(self, anahtar, adres="https://api.groq.com/openai/v1"):
@@ -292,13 +304,25 @@ class Groq:
     def _yaziya(self, wav):
         sinir = "----dc" + uuid.uuid4().hex
         parca = []
-        for ad, deger in (("model", self.yazi_modeli), ("language", "tr"), ("response_format", "json"), ("temperature", "0"),
-                          ("prompt", "Dalton, motorcu grubu, rota, mola, benzin.")):
+        for ad, deger in (("model", self.yazi_modeli), ("language", "tr"), ("response_format", "verbose_json"), ("temperature", "0"),
+                          ("prompt", "Dalton, saat kaç? Dalton, hava nasıl? Dalton, bana bir fıkra anlat. Dalton, Ali nerede? Motorcu grubu, rota, mola, benzin.")):
             parca.append(f'--{sinir}\r\nContent-Disposition: form-data; name="{ad}"\r\n\r\n{deger}\r\n'.encode())
         parca.append(f'--{sinir}\r\nContent-Disposition: form-data; name="file"; filename="ses.wav"\r\nContent-Type: audio/wav\r\n\r\n'.encode()
                      + wav + b"\r\n")
         parca.append(f"--{sinir}--\r\n".encode())
-        return self._istek("/audio/transcriptions", b"".join(parca), "multipart/form-data; boundary=" + sinir).get("text", "").strip()
+        d = self._istek("/audio/transcriptions", b"".join(parca), "multipart/form-data; boundary=" + sinir)
+        metin = d.get("text", "").strip()
+        parcalar = d.get("segments") or []
+        if parcalar:
+            # Konusma yok sanilan ya da cok emin olunmayan parcalari ayikla
+            iyi = [p for p in parcalar if p.get("no_speech_prob", 0) < 0.6]
+            if not iyi:
+                return ""
+            ort = sum(p.get("avg_logprob", 0) for p in iyi) / len(iyi)
+            metin = " ".join(p.get("text", "").strip() for p in iyi).strip()
+            if ort < -1.0:
+                return "?" + metin  # emin degil
+        return metin
 
     def cevap(self, mesajlar):
         if not self.secildi:
@@ -449,7 +473,7 @@ class Asistan:
             await oda.local_participant.publish_track(iz, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE))
             isci = asyncio.ensure_future(self.isci(rtc))
             await asyncio.sleep(1.5)
-            await self.soyle(rtc, "Selam, ben Dalton. Bir şey sormak için cümleye Dalton diye başla.")
+            await self.soyle(rtc, "Selam, ben Dalton. Bana bir şey sormak için cümleye Dalton diye başla. Dalton demezsen karışmam.")
             try:
                 await asyncio.wait_for(self.dur.wait(), self.sure)
             except asyncio.TimeoutError:
@@ -489,7 +513,7 @@ class Asistan:
                 if not ses_var:
                     taban = taban * 0.995 + rms * 0.005
                 if not kayit:
-                    once = (once + [x])[-30:]  # ~0,3 sn on kayit
+                    once = (once + [x])[-50:]  # ~0,5 sn on kayit (ilk hece kesilmesin)
                     if ses_var:
                         konusma += 1
                         if konusma >= 3:
@@ -501,7 +525,7 @@ class Asistan:
                 kayit.append(x)
                 sessiz = 0 if ses_var else sessiz + 1
                 uzunluk = sum(len(p) for p in kayit) / 16000
-                if sessiz * len(x) / 16000 >= 0.8 or uzunluk > 15:
+                if sessiz * len(x) / 16000 >= 1.1 or uzunluk > 15:
                     if uzunluk >= 0.7:
                         await self.kuyruk.put((kisi.identity, kisi.name or kisi.identity, np.concatenate(kayit)))
                     kayit, once, sessiz, konusma = [], [], 0, 0
@@ -566,17 +590,18 @@ class Asistan:
     async def isle(self, rtc, kimlik, ad, pcm):
         loop = asyncio.get_running_loop()
         try:
-            metin = await loop.run_in_executor(None, self.groq.yaziya, wav_yap(pcm))
+            metin = await loop.run_in_executor(None, self.groq.yaziya, wav_yap(sesi_ac(pcm)))
         except Exception as e:
             log("yaziya cevrilemedi:", e)
             if kimlik == self.cagiran and len(self.insanlar()) <= 1:
                 await self.soyle(rtc, self.hata_metni(e))
             return
         log(f"duydum ({ad}): {metin}")
+        emin_degil = metin.startswith("?")
+        metin = metin.lstrip("?").strip()
         if not metin or len(metin) < 2:
             return
         m = UYANMA.match(metin)
-        yalniz = len(self.insanlar()) <= 1
         beklenen = time.time() - self.bekleyen.get(kimlik, 0) < 10
         if m:
             soru = metin[m.end():].strip()
@@ -584,9 +609,13 @@ class Asistan:
                 self.bekleyen[kimlik] = time.time()
                 await self.soyle(rtc, "Efendim?")
                 return
-        elif yalniz or beklenen:
+        elif beklenen:
             soru = metin.strip()
         else:
+            return  # "Dalton" denmedi: dinleme, karisma
+        if emin_degil and len(soru.split()) < 2:
+            self.bekleyen[kimlik] = time.time()
+            await self.soyle(rtc, "Tam anlayamadım, tekrar söyler misin?")
             return
         self.bekleyen.pop(kimlik, None)
         if CIKIS.match(soru) and kimlik == self.cagiran:
