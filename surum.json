@@ -1,1 +1,1 @@
-{"surum":"2.36","kod":47,"notlar":"Yönetici girince/çıkınca odadakiler onun sesini duyar. Yeni giren kendi bağlanma sesini duyar."}
+{"surum":"2.37","kod":48,"notlar":"Sesleri sadece yönetici seçer; giriş, çıkış, kopma ve geri gelme sesleri odadaki herkeste çalar."}
